@@ -27,6 +27,27 @@ sed -i "s/REPLACE_MODE/$GAMEMODE/g" /minecraft/server.properties
 sed -i "s/REPLACE_SPAWN/$SPAWN/g" /minecraft/server.properties
 sed -i "s/REPLACE_DIFFICULTY/$DIFFICULTY/g" /minecraft/server.properties
 
+#BungeeGuardのトークンはイメージに含めず、起動時に渡す
+#環境変数 BUNGEEGUARD_TOKENS (カンマ区切り) か /json/bungeeguard-tokens.txt (1行1トークン) から読む
+BG_CONFIG=/minecraft/plugins/BungeeGuard/config.yml
+BG_TOKENS="$BUNGEEGUARD_TOKENS"
+if [ -z "$BG_TOKENS" ] && [ -f /json/bungeeguard-tokens.txt ]; then
+  BG_TOKENS=$(cat /json/bungeeguard-tokens.txt)
+fi
+BG_TOKENS=$(echo "$BG_TOKENS" | tr ', \r' '\n\n\n' | grep -E '^[A-Za-z0-9]+$')
+if [ -n "$BG_TOKENS" ]; then
+  awk -v tokens="$BG_TOKENS" '
+    /^allowed-tokens:/ { print "allowed-tokens:"; n = split(tokens, t, "\n"); for (i = 1; i <= n; i++) print "  - \"" t[i] "\""; skip = 1; next }
+    skip && /^ *- / { next }
+    { skip = 0; print }' "$BG_CONFIG" > /tmp/bungeeguard.yml && cat /tmp/bungeeguard.yml > "$BG_CONFIG"
+  rm -f /tmp/bungeeguard.yml
+else
+  echo "WARNING: BungeeGuard token not found. No player can join until /json/bungeeguard-tokens.txt is set."
+fi
+unset BUNGEEGUARD_TOKENS
+
 #bukkit.yml world-container が1.16では正しく動かないのでここに入れる
 #--world-containerのオプションは必ず最後に入れる
-java -Xmx${MEMORY} -jar /minecraft/spigot.jar nogui --world-container /vol
+#/usr/bin/screen -Dm java -Xmx${MEMORY} -jar /minecraft/paper.jar nogui --world-container /vol
+java --version > /vol/javaversion.txt
+java -Xmx${MEMORY} -jar /minecraft/paper.jar nogui --world-container /vol

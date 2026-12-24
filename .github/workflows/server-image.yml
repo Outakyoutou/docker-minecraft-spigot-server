@@ -1,0 +1,69 @@
+name: サーバーイメージ
+
+on:
+  # PR と master ではビルドと起動テストだけを行い、公開はしない
+  pull_request:
+  push:
+    branches: [master]
+  # 公開は Actions 画面の「Run workflow」からのみ
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 公開するタグ (njhsbot_bolt が使うタグと同じにする)
+        required: true
+        default: "26.1"
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/outakyoutou/njhs-server
+
+jobs:
+  test:
+    name: ビルドと起動テスト
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag njhs-server:ci .
+      - run: ci/smoke-test.sh njhs-server:ci
+
+  publish:
+    name: ghcr.io へ公開
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: publish
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: タグ名を確認
+        run: '[[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$ ]]'
+      - name: ビルド
+        run: |
+          docker build --tag "$IMAGE:$TAG" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - run: ci/smoke-test.sh "$IMAGE:$TAG"
+      - name: ghcr.io へログイン
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: 今のイメージを控えてから公開
+        run: |
+          backup="$TAG-before-$GITHUB_RUN_ID"
+          if out=$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1); then
+            docker buildx imagetools create --tag "$IMAGE:$backup" "$IMAGE:$TAG"
+            echo "ひとつ前のイメージ: \`$IMAGE:$backup\`" >> "$GITHUB_STEP_SUMMARY"
+          elif ! grep -qi 'not found' <<< "$out"; then
+            # 権限不足などで控えを取れないときは、上書きせずに止める
+            echo "$out"; exit 1
+          fi
+          docker push "$IMAGE:$TAG"
+          echo "公開しました: \`$IMAGE:$TAG\`" >> "$GITHUB_STEP_SUMMARY"
