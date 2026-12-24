@@ -1,0 +1,18 @@
+# BungeeGuard Configuration
+
+# Allowed authentication tokens.
+# 公開リポジトリのため、ここには絶対にトークンを書かないこと。
+# 起動時に start.sh が /json/.bungeeguard-tokens から書き込む (README参照)。
+allowed-tokens: []
+
+
+# Messages
+
+# Kick message sent to connections without any forwarded data from the proxy.
+# Most likely a vanilla client connecting directly to the server, bypassing the proxy.
+no-data-kick-message: "&c不正アクセスは法律によって禁止されています"
+
+# Kick message sent to connections with forwarding data, but without a correct BungeeGuard token
+# included in their handshake. Assuming BungeeGuard is installed correctly on all proxies,
+# this is most likely a client trying to exploit the BungeeCord protocol to spoof their uuid.
+invalid-token-kick-message: "&c不正アクセスは法律によって禁止されています"
