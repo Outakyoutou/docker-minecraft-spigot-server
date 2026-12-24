@@ -2,7 +2,7 @@
 
 # Allowed authentication tokens.
 # 公開リポジトリのため、ここには絶対にトークンを書かないこと。
-# 起動時に start.sh が /json/bungeeguard-tokens.txt から書き込む (README参照)。
+# 起動時に start.sh が /json/.bungeeguard-tokens から書き込む (README参照)。
 allowed-tokens: []
 
 

@@ -1,17 +1,14 @@
 name: サーバーイメージ
 
 on:
-  # PR と master ではビルドと起動テストだけを行い、公開はしない
+  # PR ではビルドと起動テストだけを行う
   pull_request:
+  # master にマージすると公開する
   push:
     branches: [master]
-  # 公開は Actions 画面の「Run workflow」からのみ
+    paths-ignore: ["**.md"]
+  # 公開だけをやり直したいとき用 (master を選んで Run workflow)
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 公開するタグ (njhsbot_bolt が使うタグと同じにする)
-        required: true
-        default: "26.1"
 
 permissions:
   contents: read
@@ -22,7 +19,7 @@ env:
 jobs:
   test:
     name: ビルドと起動テスト
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,38 +29,40 @@ jobs:
 
   publish:
     name: ghcr.io へ公開
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency: publish
     permissions:
       contents: read
       packages: write
-    env:
-      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - name: タグ名を確認
-        run: '[[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}$ ]]'
       - name: ビルド
         run: |
-          docker build --tag "$IMAGE:$TAG" \
+          docker build --tag njhs-server:ci \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-      - run: ci/smoke-test.sh "$IMAGE:$TAG"
+      - run: ci/smoke-test.sh njhs-server:ci
       - name: ghcr.io へログイン
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: 今のイメージを控えてから公開
+      - name: 公開
         run: |
-          backup="$TAG-before-$GITHUB_RUN_ID"
-          if out=$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1); then
-            docker buildx imagetools create --tag "$IMAGE:$backup" "$IMAGE:$TAG"
-            echo "ひとつ前のイメージ: \`$IMAGE:$backup\`" >> "$GITHUB_STEP_SUMMARY"
-          elif ! grep -qi 'not found' <<< "$out"; then
-            # 権限不足などで控えを取れないときは、上書きせずに止める
-            echo "$out"; exit 1
+          VERSION=$(cat VERSION)
+          # 自動化する前に手作業で公開したイメージは、上書きする前に一度だけ控えを残す
+          exists() {
+            out=$(docker buildx imagetools inspect "$1" 2>&1) && return 0
+            grep -qi 'not found' <<< "$out" && return 1
+            echo "$out"; echo "NG: ghcr.io を確認できません。パッケージの権限を確認してください"; exit 1
+          }
+          if exists "$IMAGE:$VERSION" && ! exists "$IMAGE:$VERSION-original"; then
+            docker buildx imagetools create --tag "$IMAGE:$VERSION-original" "$IMAGE:$VERSION"
           fi
-          docker push "$IMAGE:$TAG"
-          echo "公開しました: \`$IMAGE:$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          # latest は Bot が使う。バージョン-コミット は後から特定の版を指すため
+          for tag in "$VERSION-${GITHUB_SHA::7}" "$VERSION" latest; do
+            docker tag njhs-server:ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+            echo "- 公開: \`$IMAGE:$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -1,0 +1,42 @@
+name: バージョン切り替え
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 切り替え先の Minecraft バージョン (例 27.1)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  switch:
+    name: 差し替えと起動テスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: switch-version
+    env:
+      VERSION: ${{ inputs.version }}
+      UPDATE_CONTACT: ${{ vars.UPDATE_CONTACT }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+      - name: Paper とプラグインを差し替え
+        run: ci/switch-version.sh "$VERSION"
+      - run: docker build --tag njhs-server:ci .
+      - run: ci/smoke-test.sh njhs-server:ci
+      - name: ブランチを作成
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "すでに最新です。変更はありません。" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          branch="switch/$VERSION"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$branch"
+          git add -A
+          git commit -m "Minecraft $VERSION に切り替え"
+          git push --force origin "$branch"
+          echo "起動テストに通りました。[ここを開いて Pull Request を作成](https://github.com/$GITHUB_REPOSITORY/compare/master...$branch?expand=1)してください。" >> "$GITHUB_STEP_SUMMARY"

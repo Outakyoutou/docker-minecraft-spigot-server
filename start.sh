@@ -28,11 +28,12 @@ sed -i "s/REPLACE_SPAWN/$SPAWN/g" /minecraft/server.properties
 sed -i "s/REPLACE_DIFFICULTY/$DIFFICULTY/g" /minecraft/server.properties
 
 #BungeeGuardのトークンはイメージに含めず、起動時に渡す
-#環境変数 BUNGEEGUARD_TOKENS (カンマ区切り) か /json/bungeeguard-tokens.txt (1行1トークン) から読む
+#先頭のドットは、Botのセーブデータコピー (cp njhs/*) でトークンが授業フォルダに複製されないようにするため
+#環境変数 BUNGEEGUARD_TOKENS (カンマ区切り) か /json/.bungeeguard-tokens (1行1トークン) から読む
 BG_CONFIG=/minecraft/plugins/BungeeGuard/config.yml
 BG_TOKENS="$BUNGEEGUARD_TOKENS"
-if [ -z "$BG_TOKENS" ] && [ -f /json/bungeeguard-tokens.txt ]; then
-  BG_TOKENS=$(cat /json/bungeeguard-tokens.txt)
+if [ -z "$BG_TOKENS" ] && [ -f /json/.bungeeguard-tokens ]; then
+  BG_TOKENS=$(cat /json/.bungeeguard-tokens)
 fi
 BG_TOKENS=$(echo "$BG_TOKENS" | tr ', \r' '\n\n\n' | grep -E '^[A-Za-z0-9]+$')
 if [ -n "$BG_TOKENS" ]; then
@@ -42,7 +43,7 @@ if [ -n "$BG_TOKENS" ]; then
     { skip = 0; print }' "$BG_CONFIG" > /tmp/bungeeguard.yml && cat /tmp/bungeeguard.yml > "$BG_CONFIG"
   rm -f /tmp/bungeeguard.yml
 else
-  echo "WARNING: BungeeGuard token not found. No player can join until /json/bungeeguard-tokens.txt is set."
+  echo "WARNING: BungeeGuard token not found. No player can join until /json/.bungeeguard-tokens is set."
 fi
 unset BUNGEEGUARD_TOKENS
 
