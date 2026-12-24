@@ -2,5 +2,5 @@
 .github
 ci
 README.md
-VERSION
+versions.env
 **/.DS_Store

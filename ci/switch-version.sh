@@ -1,50 +1,63 @@
 #!/bin/bash
-# 使い方: ci/switch-version.sh <バージョン>   例: ci/switch-version.sh 27.1
-# paper.jar、WorldEdit、WorldGuard、Java のバージョン、VERSION をまとめて差し替える。
+# 指定した版の Paper、プラグイン、Java に差し替える。最新版を探すことはしない。
+# 使い方: PAPER=27.1.1-50 WORLDEDIT=7.5.0 WORLDGUARD=7.1.0 JAVA=25.0.5.1_2 ci/switch-version.sh
+# 指定しなかったものは今の版のまま変わらない。
 # GitHub の Actions「バージョン切り替え」から実行される。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-WANT=$1
-[[ "$WANT" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "NG: バージョンは 27.1 のような形で指定してください"; exit 1; }
 # UPDATE_CONTACT: PaperMC が求める連絡先 (URLなど)。リポジトリの変数で任意に設定する
 UA="server-image-updater/1.0${UPDATE_CONTACT:+ ($UPDATE_CONTACT)}"
-PAPER=https://fill.papermc.io/v3/projects/paper
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 get() { curl -fsSL --retry 3 -A "$UA" "$@"; }
-
-echo "== Paper $WANT の安定版を探しています"
-# 27.1 と指定されたら 27.1 と 27.1.x が対象。APIは新しい順に返す
-mapfile -t VERSIONS < <(get "$PAPER" | jq -r --arg v "$WANT" '.versions | to_entries[].value[] | select(. == $v or startswith($v + ".")) | select(contains("-") | not)' | sort -rV)
-[ ${#VERSIONS[@]} -gt 0 ] || { echo "NG: Paper $WANT はまだ公開されていません"; exit 1; }
-MC=
-for v in "${VERSIONS[@]}"; do
-  build=$(get "$PAPER/versions/$v/builds" | jq -c '[.[] | select(.channel == "STABLE")] | max_by(.id) // empty')
-  if [ -n "$build" ]; then MC=$v; break; fi
-done
-[ -n "$MC" ] || { echo "NG: Paper $WANT の安定版はまだありません。しばらく待ってからやり直してください"; exit 1; }
-get -o "$WORK/paper.jar" "$(jq -r '.downloads."server:default".url' <<< "$build")"
-echo "$(jq -r '.downloads."server:default".checksums.sha256' <<< "$build")  $WORK/paper.jar" | sha256sum -c --quiet
-echo "Paper $MC build $(jq -r .id <<< "$build")"
-JAVA=$(get "$PAPER/versions/$MC" | jq -r '.version.java.version.minimum // empty')
-
-GAMES=$(printf '%s\n' "$WANT" "${VERSIONS[@]}" | jq -Rnc '[inputs] | unique')
+ng() { echo "NG: $*"; exit 1; }
+current() { sed -n "s/^$1=//p" versions.env; }
+record() { sed -i "s/^$1=.*/$1=$2/" versions.env; }
+# 指定がない、または今と同じなら差し替えない (FORCE=1 で同じ版も取り直す)
+wanted() { [ -n "${!1:-}" ] && { [ "${!1}" != "$(current "$1")" ] || [ -n "${FORCE:-}" ]; }; }
 mkdir "$WORK/plugins"
-for name in worldedit worldguard; do
-  file=$(get -G "https://api.modrinth.com/v2/project/$name/version" \
-      --data-urlencode "game_versions=$GAMES" --data-urlencode 'loaders=["bukkit","spigot","paper"]' \
-    | jq -c '[.[] | select(.version_type == "release")] | max_by(.date_published) // empty | (.files | map(select(.primary)) + .)[0]')
-  [ -n "$file" ] || { echo "NG: $name は $WANT にまだ対応していません。対応版が出てからやり直してください"; exit 1; }
-  out=$(jq -r .filename <<< "$file")
-  [[ "$out" =~ ^$name[A-Za-z0-9._+-]*\.jar$ ]] || { echo "NG: 想定外のファイル名です: $out"; exit 1; }
+
+if wanted PAPER; then
+  [[ "$PAPER" =~ ^(([0-9]+\.[0-9]+)(\.[0-9]+)?)-([0-9]+)$ ]] || ng "Paper は 27.1.1-50 のように「バージョン-ビルド番号」で指定してください"
+  version=${BASH_REMATCH[1]} minecraft=${BASH_REMATCH[2]} number=${BASH_REMATCH[4]}
+  build=$(get "https://fill.papermc.io/v3/projects/paper/versions/$version/builds/$number") || ng "Paper $PAPER が見つかりません"
+  get -o "$WORK/paper.jar" "$(jq -r '.downloads."server:default".url' <<< "$build")"
+  echo "$(jq -r '.downloads."server:default".checksums.sha256' <<< "$build")  $WORK/paper.jar" | sha256sum -c --quiet
+  echo "Paper $PAPER ($(jq -r .channel <<< "$build"))"
+fi
+
+for key in WORLDEDIT WORLDGUARD; do
+  wanted "$key" || continue
+  name=${key,,} version=${!key}
+  [[ "$version" =~ ^[0-9][A-Za-z0-9.-]*$ ]] || ng "$key のバージョンの書き方が正しくありません: $version"
+  file=$(get -G "https://api.modrinth.com/v2/project/$name/version" --data-urlencode 'loaders=["bukkit","spigot","paper"]' \
+    | jq -c --arg f "$name-bukkit-$version" '[.[].files[] | select(.filename == $f + ".jar" or .filename == $f + "-dist.jar")][0] // empty')
+  [ -n "$file" ] || ng "$name $version が見つかりません"
+  out="$name-bukkit-$version.jar"
   get -o "$WORK/plugins/$out" "$(jq -r .url <<< "$file")"
   echo "$(jq -r .hashes.sha512 <<< "$file")  $WORK/plugins/$out" | sha512sum -c --quiet
-  echo "$name: $out"
+  echo "$name $version"
 done
 
+if wanted JAVA; then
+  [[ "$JAVA" =~ ^[0-9]+[0-9._]*$ ]] || ng "Java は 25.0.5.1_2 のように指定してください"
+  digest=$(docker buildx imagetools inspect "eclipse-temurin:$JAVA-jdk-alpine" --format '{{.Manifest.Digest}}') || ng "Java $JAVA が見つかりません"
+  echo "Java $JAVA"
+fi
+
 # すべて揃ってから差し替える
-mv "$WORK/paper.jar" paper.jar
-rm -f plugins/worldedit-*.jar plugins/worldguard-*.jar
-mv "$WORK"/plugins/*.jar plugins/
-if [[ "$JAVA" =~ ^[0-9]+$ ]]; then sed -i -E "s/^(FROM eclipse-temurin:)[0-9]+/\1$JAVA/" Dockerfile; fi
-grep '^FROM' Dockerfile
-echo "$WANT" > VERSION
+if [ -f "$WORK/paper.jar" ]; then
+  mv "$WORK/paper.jar" paper.jar
+  record PAPER "$PAPER"; record MINECRAFT "$minecraft"
+fi
+for key in WORLDEDIT WORLDGUARD; do
+  name=${key,,}
+  if compgen -G "$WORK/plugins/$name-*.jar" > /dev/null; then
+    rm -f plugins/"$name"-*.jar
+    mv "$WORK/plugins/$name"-*.jar plugins/
+    record "$key" "${!key}"
+  fi
+done
+if [ -n "${digest:-}" ]; then
+  sed -i "s|^FROM .*|FROM eclipse-temurin:$JAVA-jdk-alpine@$digest|" Dockerfile
+  record JAVA "$JAVA"
+fi

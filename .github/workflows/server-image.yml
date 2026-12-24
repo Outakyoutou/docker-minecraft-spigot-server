@@ -50,7 +50,8 @@ jobs:
         run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: 公開
         run: |
-          VERSION=$(cat VERSION)
+          . ./versions.env
+          VERSION=$MINECRAFT
           # 自動化する前に手作業で公開したイメージは、上書きする前に一度だけ控えを残す
           exists() {
             out=$(docker buildx imagetools inspect "$1" 2>&1) && return 0
@@ -60,7 +61,7 @@ jobs:
           if exists "$IMAGE:$VERSION" && ! exists "$IMAGE:$VERSION-original"; then
             docker buildx imagetools create --tag "$IMAGE:$VERSION-original" "$IMAGE:$VERSION"
           fi
-          # latest は Bot が使う。バージョン-コミット は後から特定の版を指すため
+          # latest は Bot が使う (最後にマージして公開した版)。バージョン-コミット は後から特定の版を指すため
           for tag in "$VERSION-${GITHUB_SHA::7}" "$VERSION" latest; do
             docker tag njhs-server:ci "$IMAGE:$tag"
             docker push "$IMAGE:$tag"
