@@ -17,8 +17,8 @@
 
 | タグ | 用途 |
 |---|---|
-| `latest` | njhsbot_bolt が使う。常に最新 |
-| `26.1` など | そのバージョンの最新 (`VERSION` ファイルの値) |
+| `latest` | njhsbot_bolt が使う。最後にマージして公開したもの |
+| `26.1` など | `versions.env` の `MINECRAFT` の値 |
 | `26.1-<コミット番号>` | 特定の時点のイメージ |
 | `26.1-original` | 自動化する前に手作業で公開したイメージの控え |
 
@@ -29,15 +29,22 @@
 1. worker の `/share/default/njhs/.bungeeguard-tokens` に、BungeeGuard のトークンを 1 行に 1 つ書く。これがないと誰もサーバーに入れない。
 2. [njhs-server のパッケージ設定](https://github.com/users/Outakyoutou/packages/container/njhs-server/settings) の「Manage Actions access」でこのリポジトリを追加し、Role を **Write** にする。
 
-## Minecraft のバージョンを切り替えるとき
+## 使うバージョンの管理
 
-1. [Actions の「バージョン切り替え」](https://github.com/Outakyoutou/docker-minecraft-spigot-server/actions/workflows/switch-version.yml) で「Run workflow」を押し、`27.1` のようにバージョンを入力する。
-   Paper、WorldEdit、WorldGuard、Java が対応版に差し替わり、起動テストまで行われる。対応版がまだないときは、そのことを表示して止まる。
-2. 実行結果のページのリンクから Pull Request を作り、マージする。
+使う版は [`versions.env`](versions.env) にすべて書いてあり、**自動で新しい版に変わることはありません。**
+jar はこのリポジトリに保存したものだけを使い、Java もダイジェストで固定しています。
+`versions.env` と実際の中身が違うと、テストが失敗して公開されません。
+
+### 版を変えるとき
+
+1. 使う版を決める。Paper は [公式サイト](https://papermc.io/downloads/paper)、プラグインは [WorldEdit](https://modrinth.com/plugin/worldedit/versions) と [WorldGuard](https://modrinth.com/plugin/worldguard/versions) のページで番号を確認する。
+2. [Actions の「バージョン切り替え」](https://github.com/Outakyoutou/docker-minecraft-spigot-server/actions/workflows/switch-version.yml) で「Run workflow」を押し、決めた番号を入力する。空欄の項目は今の版のまま変わらない。
+   入力した版だけを取得し、起動テストまで行う。見つからないときや起動しないときは、何も変えずに止まる。
+3. 実行結果のページのリンクから Pull Request を作り、`versions.env` の差分が決めた番号どおりか確かめてマージする。
 
 新しいバージョンで開いたワールドは、古いバージョンには戻せません。
 
-`BungeeGuard.jar` は自動では更新されません。起動テストで BungeeGuard のエラーが出たら、手で差し替えてください。
+`BungeeGuard.jar` を変えるときは、`plugins/` の jar を手で差し替え、`versions.env` の `BUNGEEGUARD` も書き換えてください。
 
 PaperMC は、ダウンロードするプログラムに連絡先を付けるよう求めています。リポジトリの変数 `UPDATE_CONTACT` に URL などを入れると、送信されるようになります。
 
